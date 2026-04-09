@@ -1,14 +1,17 @@
 import json
 import time
 from datetime import datetime, timedelta
+from pathlib import Path
 
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
 from .database import Base, engine, get_db
 from .models import (
     BodyPhoto,
     ClosetItem,
+    GarmentCategory,
     JobStatus,
     OutfitCandidate,
     SubscriptionTier,
@@ -31,15 +34,21 @@ from .schemas import (
     UserCreate,
     UserOut,
 )
+from .settings import settings
 from .services.metrics import metrics_store
-from .services.moderation import is_safe_content, validate_image_url
+from .services.moderation import is_safe_content, validate_image_url, validate_upload
 from .services.outfits import top_ranked_outfits
+from .services.storage import LocalStorageBackend, get_storage_backend
 from .services.tryon_provider import MockHostedTryOnProvider
 from .services.usage import check_and_increment_tryon_quota, get_or_create_subscription
 
 Base.metadata.create_all(bind=engine)
 app = FastAPI(title="Wardrobe Virtual Try-On API", version="0.1.0")
 provider = MockHostedTryOnProvider()
+storage = get_storage_backend()
+
+if isinstance(storage, LocalStorageBackend):
+    app.mount("/uploads", StaticFiles(directory=Path(settings.UPLOAD_DIR)), name="uploads")
 
 
 def get_or_create_user(db: Session, email: str) -> User:
@@ -76,6 +85,33 @@ def upload_body_photo(payload: BodyPhotoInput, db: Session = Depends(get_db)):
     return BodyPhotoOut(id=photo.id, image_url=photo.image_url, created_at=photo.created_at)
 
 
+@app.post("/v1/users/body-photo/upload", response_model=BodyPhotoOut)
+async def upload_body_photo_file(
+    user_email: str = Form(...),
+    image: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    content = await image.read()
+    if not validate_upload(image.content_type, content, image.filename):
+        raise HTTPException(status_code=400, detail="unsupported_or_unsafe_image")
+
+    stored = storage.store_bytes(
+        content=content,
+        folder="body-photos",
+        filename=image.filename or "body.jpg",
+    )
+
+    user = get_or_create_user(db, user_email)
+    photo = BodyPhoto(user_id=user.id, image_url=stored.public_url)
+    db.add(photo)
+    db.commit()
+    db.refresh(photo)
+
+    metrics_store.track_upload()
+    metrics_store.track_dau(user.id)
+    return BodyPhotoOut(id=photo.id, image_url=photo.image_url, created_at=photo.created_at)
+
+
 @app.post("/v1/closet/items", response_model=ClosetItemOut)
 def create_closet_item(payload: ClosetItemInput, db: Session = Depends(get_db)):
     if not validate_image_url(payload.image_url) or not is_safe_content(payload.image_url):
@@ -101,6 +137,56 @@ def create_closet_item(payload: ClosetItemInput, db: Session = Depends(get_db)):
         category=item.category,
         color=item.color,
         style_tags=payload.style_tags,
+    )
+
+
+@app.post("/v1/closet/items/upload", response_model=ClosetItemOut)
+async def create_closet_item_upload(
+    user_email: str = Form(...),
+    category: str = Form(...),
+    color: str | None = Form(None),
+    style_tags: str | None = Form(None),
+    image: UploadFile = File(...),
+    db: Session = Depends(get_db),
+):
+    content = await image.read()
+    if not validate_upload(image.content_type, content, image.filename):
+        raise HTTPException(status_code=400, detail="unsupported_or_unsafe_image")
+
+    try:
+        parsed_category = GarmentCategory(category)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="invalid_category") from exc
+
+    tags = []
+    if style_tags:
+        tags = [t.strip() for t in style_tags.split(",") if t.strip()]
+
+    stored = storage.store_bytes(
+        content=content,
+        folder="closet-items",
+        filename=image.filename or "item.jpg",
+    )
+    user = get_or_create_user(db, user_email)
+    item = ClosetItem(
+        user_id=user.id,
+        image_url=stored.public_url,
+        category=parsed_category,
+        color=color,
+        style_tags=",".join(tags),
+    )
+    db.add(item)
+    db.commit()
+    db.refresh(item)
+
+    metrics_store.track_upload()
+    metrics_store.track_dau(user.id)
+    return ClosetItemOut(
+        id=item.id,
+        image_url=item.image_url,
+        category=item.category,
+        color=item.color,
+        style_tags=tags,
     )
 
 

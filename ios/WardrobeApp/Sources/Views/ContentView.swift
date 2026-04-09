@@ -1,3 +1,4 @@
+import PhotosUI
 import SwiftUI
 
 struct ContentView: View {
@@ -31,6 +32,7 @@ struct ContentView: View {
 
 struct OnboardingView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var selectedBodyPhoto: PhotosPickerItem?
 
     var body: some View {
         Form {
@@ -41,11 +43,32 @@ struct OnboardingView: View {
             }
 
             Section("Body Photo") {
-                TextField("Body photo URL", text: $viewModel.bodyPhotoURL)
+                PhotosPicker(selection: $selectedBodyPhoto, matching: .images) {
+                    Text("Select Body Photo")
+                }
+                .onChange(of: selectedBodyPhoto) { _, newValue in
+                    Task {
+                        if let data = try? await newValue?.loadTransferable(type: Data.self) {
+                            viewModel.bodyPhotoPreviewData = data
+                        }
+                    }
+                }
+
+                if let data = viewModel.bodyPhotoPreviewData,
+                   let image = UIImage(data: data) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(height: 180)
+                }
+
+                TextField("Or body photo URL (fallback)", text: $viewModel.bodyPhotoURL)
                     .textInputAutocapitalization(.never)
+
                 Button("Upload Body Photo") {
                     Task { await viewModel.saveBodyPhoto() }
                 }
+
                 if let id = viewModel.bodyPhotoID {
                     Text("Uploaded photo id: \(id)")
                 }
@@ -69,12 +92,32 @@ struct OnboardingView: View {
 
 struct ClosetView: View {
     @ObservedObject var viewModel: AppViewModel
+    @State private var selectedClosetPhoto: PhotosPickerItem?
 
     var body: some View {
         NavigationStack {
             Form {
                 Section("Add Clothing Item") {
-                    TextField("Image URL", text: $viewModel.uploadImageURL)
+                    PhotosPicker(selection: $selectedClosetPhoto, matching: .images) {
+                        Text("Select Clothing Photo")
+                    }
+                    .onChange(of: selectedClosetPhoto) { _, newValue in
+                        Task {
+                            if let data = try? await newValue?.loadTransferable(type: Data.self) {
+                                viewModel.closetImagePreviewData = data
+                            }
+                        }
+                    }
+
+                    if let data = viewModel.closetImagePreviewData,
+                       let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(height: 160)
+                    }
+
+                    TextField("Or image URL (fallback)", text: $viewModel.uploadImageURL)
                         .textInputAutocapitalization(.never)
                     Picker("Category", selection: $viewModel.selectedCategory) {
                         ForEach(GarmentCategory.allCases) { category in

@@ -27,8 +27,52 @@ final class APIClient {
         try await request(path: "/v1/users/body-photo", method: "POST", body: payload)
     }
 
+    func uploadBodyPhoto(
+        userEmail: String,
+        imageData: Data,
+        fileName: String = "body.jpg",
+        mimeType: String = "image/jpeg"
+    ) async throws -> BodyPhotoResponse {
+        try await multipartRequest(
+            path: "/v1/users/body-photo/upload",
+            fields: ["user_email": userEmail],
+            fileFieldName: "image",
+            fileName: fileName,
+            mimeType: mimeType,
+            fileData: imageData
+        )
+    }
+
     func addClosetItem(_ payload: ClosetItemInput) async throws -> ClosetItem {
         try await request(path: "/v1/closet/items", method: "POST", body: payload)
+    }
+
+    func addClosetItem(
+        userEmail: String,
+        category: GarmentCategory,
+        color: String?,
+        styleTags: [String],
+        imageData: Data,
+        fileName: String = "closet-item.jpg",
+        mimeType: String = "image/jpeg"
+    ) async throws -> ClosetItem {
+        var fields: [String: String] = [
+            "user_email": userEmail,
+            "category": category.rawValue,
+            "style_tags": styleTags.joined(separator: ",")
+        ]
+        if let color, !color.isEmpty {
+            fields["color"] = color
+        }
+
+        return try await multipartRequest(
+            path: "/v1/closet/items/upload",
+            fields: fields,
+            fileFieldName: "image",
+            fileName: fileName,
+            mimeType: mimeType,
+            fileData: imageData
+        )
     }
 
     func listClosetItems(userEmail: String) async throws -> [ClosetItem] {
@@ -79,6 +123,61 @@ final class APIClient {
 
         let (data, response) = try await session.data(for: request)
         return try decodeResponse(data: data, response: response)
+    }
+
+    private func multipartRequest<T: Decodable>(
+        path: String,
+        fields: [String: String],
+        fileFieldName: String,
+        fileName: String,
+        mimeType: String,
+        fileData: Data
+    ) async throws -> T {
+        let boundary = "Boundary-\(UUID().uuidString)"
+        let url = baseURL.appendingPathComponent(path)
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.addValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
+
+        request.httpBody = buildMultipartBody(
+            boundary: boundary,
+            fields: fields,
+            fileFieldName: fileFieldName,
+            fileName: fileName,
+            mimeType: mimeType,
+            fileData: fileData
+        )
+
+        let (data, response) = try await session.data(for: request)
+        return try decodeResponse(data: data, response: response)
+    }
+
+    private func buildMultipartBody(
+        boundary: String,
+        fields: [String: String],
+        fileFieldName: String,
+        fileName: String,
+        mimeType: String,
+        fileData: Data
+    ) -> Data {
+        var body = Data()
+        let lineBreak = "\r\n"
+
+        for (key, value) in fields {
+            body.append("--\(boundary)\(lineBreak)".data(using: .utf8)!)
+            body.append("Content-Disposition: form-data; name=\"\(key)\"\(lineBreak)\(lineBreak)".data(using: .utf8)!)
+            body.append("\(value)\(lineBreak)".data(using: .utf8)!)
+        }
+
+        body.append("--\(boundary)\(lineBreak)".data(using: .utf8)!)
+        body.append("Content-Disposition: form-data; name=\"\(fileFieldName)\"; filename=\"\(fileName)\"\(lineBreak)".data(using: .utf8)!)
+        body.append("Content-Type: \(mimeType)\(lineBreak)\(lineBreak)".data(using: .utf8)!)
+        body.append(fileData)
+        body.append(lineBreak.data(using: .utf8)!)
+        body.append("--\(boundary)--\(lineBreak)".data(using: .utf8)!)
+
+        return body
     }
 
     private func decodeResponse<T: Decodable>(data: Data, response: URLResponse) throws -> T {

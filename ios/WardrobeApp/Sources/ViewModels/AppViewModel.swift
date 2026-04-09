@@ -5,12 +5,14 @@ final class AppViewModel: ObservableObject {
     @Published var email = ""
     @Published var bodyPhotoURL = ""
     @Published var bodyPhotoID: Int?
+    @Published var bodyPhotoPreviewData: Data?
 
     @Published var closetItems: [ClosetItem] = []
     @Published var outfits: [OutfitCandidate] = []
     @Published var history: [HistoryItem] = []
 
     @Published var uploadImageURL = ""
+    @Published var closetImagePreviewData: Data?
     @Published var selectedCategory: GarmentCategory = .top
     @Published var color = ""
     @Published var styleTags = ""
@@ -26,11 +28,19 @@ final class AppViewModel: ObservableObject {
     let api = APIClient()
 
     func saveBodyPhoto() async {
-        guard !email.isEmpty, !bodyPhotoURL.isEmpty else { return }
+        guard !email.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
         do {
-            let response = try await api.uploadBodyPhoto(.init(user_email: email, image_url: bodyPhotoURL))
+            let response: BodyPhotoResponse
+            if let data = bodyPhotoPreviewData {
+                response = try await api.uploadBodyPhoto(userEmail: email, imageData: data)
+            } else if !bodyPhotoURL.isEmpty {
+                response = try await api.uploadBodyPhoto(.init(user_email: email, image_url: bodyPhotoURL))
+            } else {
+                errorMessage = "Select a photo first."
+                return
+            }
             bodyPhotoID = response.id
             errorMessage = nil
         } catch {
@@ -39,7 +49,7 @@ final class AppViewModel: ObservableObject {
     }
 
     func addClosetItem() async {
-        guard !email.isEmpty, !uploadImageURL.isEmpty else { return }
+        guard !email.isEmpty else { return }
         isLoading = true
         defer { isLoading = false }
 
@@ -49,16 +59,30 @@ final class AppViewModel: ObservableObject {
             .filter { !$0.isEmpty }
 
         do {
-            _ = try await api.addClosetItem(
-                .init(
-                    user_email: email,
-                    image_url: uploadImageURL,
+            if let imageData = closetImagePreviewData {
+                _ = try await api.addClosetItem(
+                    userEmail: email,
                     category: selectedCategory,
                     color: color.isEmpty ? nil : color,
-                    style_tags: tags
+                    styleTags: tags,
+                    imageData: imageData
                 )
-            )
+            } else if !uploadImageURL.isEmpty {
+                _ = try await api.addClosetItem(
+                    .init(
+                        user_email: email,
+                        image_url: uploadImageURL,
+                        category: selectedCategory,
+                        color: color.isEmpty ? nil : color,
+                        style_tags: tags
+                    )
+                )
+            } else {
+                errorMessage = "Select a clothing image first."
+                return
+            }
             uploadImageURL = ""
+            closetImagePreviewData = nil
             color = ""
             styleTags = ""
             try await refreshCloset()

@@ -138,3 +138,29 @@ def test_quota_enforcement():
         last_status = r.status_code
 
     assert last_status == 429
+
+
+def test_multipart_upload_endpoints():
+    body_resp = client.post(
+        "/v1/users/body-photo/upload",
+        data={"user_email": USER_EMAIL},
+        files={"image": ("body.jpg", b"fakejpegdata", "image/jpeg")},
+    )
+    assert body_resp.status_code == 200
+    assert "/uploads/body-photos/" in body_resp.json()["image_url"]
+
+    item_resp = client.post(
+        "/v1/closet/items/upload",
+        data={
+            "user_email": USER_EMAIL,
+            "category": "top",
+            "color": "white",
+            "style_tags": "casual,minimal",
+        },
+        files={"image": ("top.jpg", b"fakejpegdata", "image/jpeg")},
+    )
+    assert item_resp.status_code == 200
+    payload = item_resp.json()
+    assert payload["category"] == "top"
+    assert payload["style_tags"] == ["casual", "minimal"]
+    assert "/uploads/closet-items/" in payload["image_url"]

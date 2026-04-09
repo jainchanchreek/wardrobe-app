@@ -24,3 +24,10 @@ cd backend
 source .venv/bin/activate
 pytest -q
 ```
+
+## Production Readiness Defaults
+
+- Cloud-ready storage abstraction with `local`/`s3` backend switch (`STORAGE_BACKEND`).
+- Multipart image upload endpoints for body photo and closet items.
+- Async try-on jobs with polling API.
+- iOS app can be tested fully on iOS Simulator on Mac (no physical device required).
