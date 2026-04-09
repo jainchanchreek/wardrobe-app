@@ -13,3 +13,8 @@ backend/uploads/
 
 # macOS
 .DS_Store
+
+# Xcode
+DerivedData/
+*.xcworkspace/xcuserdata/
+*.xcodeproj/xcuserdata/
